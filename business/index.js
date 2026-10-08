@@ -3,6 +3,7 @@ const express = require('express');
 const prisma = require('./db');
 const logger = require('./utils/logger');
 const requestLogger = require('./middleware/requestLogger');
+const { closeBrowser } = require('./ads/parsers/browser');
 
 const app = express();
 
@@ -18,6 +19,21 @@ app.get('/status', (req, res) => {
 });
 
 app.use('/ads', adRoutes);
+
+let shuttingDown = false;
+
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  try {
+    await closeBrowser();
+    await prisma.$disconnect();
+    logger.info('Business service shutdown complete', { signal });
+  } catch (error) {
+    logger.error('Shutdown error', { signal, error: error.message });
+  }
+}
 
 const startServer = async () => {
   try {
@@ -38,8 +54,15 @@ const startServer = async () => {
 };
 
 process.on('beforeExit', async () => {
-  await prisma.$disconnect();
-  logger.info('Database disconnected');
+  await shutdown('beforeExit');
+});
+process.on('SIGINT', async () => {
+  await shutdown('SIGINT');
+  process.exit(0);
+});
+process.on('SIGTERM', async () => {
+  await shutdown('SIGTERM');
+  process.exit(0);
 });
 
 startServer();

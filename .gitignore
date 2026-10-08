@@ -33,6 +33,13 @@ coverage/
 # nyc test coverage
 .nyc_output/
 
+# Playwright/debug artifacts
+debug/
+**/debug/
+test-results/
+playwright-report/
+blob-report/
+
 # IDE and Editor files
 .vscode/
 .idea/

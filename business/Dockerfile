@@ -1,11 +1,14 @@
-FROM node:22-alpine AS deps
+FROM mcr.microsoft.com/playwright:v1.64.0-noble AS deps
 WORKDIR /app
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-FROM node:22-alpine AS runner
-RUN apk add --no-cache openssl
+FROM mcr.microsoft.com/playwright:v1.64.0-noble AS runner
 WORKDIR /app
+ENV NODE_ENV=production
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV PLAYWRIGHT_HEADLESS=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npx prisma generate
