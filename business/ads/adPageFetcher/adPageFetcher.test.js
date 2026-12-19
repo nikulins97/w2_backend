@@ -45,43 +45,149 @@ describe('ad page fetcher', () => {
     });
   });
 
-  describe('when the source site does not serve the page', () => {
-    it.each([
-      [403, { statusCode: 502, message: 'HTTP 403' }],
-      [404, { statusCode: 404, message: 'HTTP 404' }],
-      [500, { statusCode: 503, message: 'HTTP 500' }],
-    ])('fails on HTTP %i from the source site', async (status, failure) => {
+  describe('when the source site blocks the fetch', () => {
+    it.each([403, 429])('reports a block on HTTP %i', async (status) => {
       const { browser, fetcher } = setup();
       browser.visit({ status });
 
-      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject(failure);
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'BLOCKED',
+        statusCode: 502,
+        message: `Blocked by source site (HTTP ${status})`,
+      });
     });
 
-    it('fails when the navigation ends without a response', async () => {
+    it('reports a block when a challenge gives way to an access denied page', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit(
+        { html: fixture('challenge.html') },
+        { html: fixture('access-denied.html') }
+      );
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'BLOCKED',
+        statusCode: 502,
+        message: 'Blocked by source site (access denied page)',
+      });
+    });
+
+    it('reports a block when the page after a challenge comes with HTTP 403', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit(
+        { html: fixture('challenge.html') },
+        { status: 403, html: fixture('access-denied.html') }
+      );
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'BLOCKED',
+        message: 'Blocked by source site (HTTP 403)',
+      });
+    });
+
+    it('reports a block when a challenge does not give way in time', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ html: fixture('challenge.html') });
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'BLOCKED',
+        message: 'Blocked by source site (challenge not passed)',
+      });
+    });
+
+    it('reports a block when an access denied page is served straight away', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ html: fixture('access-denied.html') });
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'BLOCKED',
+        message: 'Blocked by source site (access denied page)',
+      });
+    });
+
+    it.each([
+      ['with HTTP 200', { html: fixture('access-denied.html') }, 'access denied page'],
+      ['with HTTP 403', { status: 403, html: fixture('access-denied.html') }, 'HTTP 403'],
+    ])(
+      'logs why it was blocked and the error reference of a block page served %s',
+      async (_label, blockPage, reason) => {
+        const { browser, fetcher, logged } = setup();
+        browser.visit({ html: fixture('challenge.html') }, blockPage);
+
+        await fetcher.fetch(AD_URL, { correlationId: 'req-1' }).catch(() => {});
+
+        expect(logged).toContainEqual(
+          expect.objectContaining({
+            level: 'warn',
+            correlationId: 'req-1',
+            reason,
+            errorReference: '0.1cec1702.1791566573.6c1667a6',
+          })
+        );
+      }
+    );
+  });
+
+  describe('when the source site does not serve the page', () => {
+    it.each([404, 410])('reports that the ad page is gone on HTTP %i', async (status) => {
+      const { browser, fetcher } = setup();
+      browser.visit({ status });
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'AD_PAGE_NOT_FOUND',
+        statusCode: 404,
+        message: `HTTP ${status}`,
+      });
+    });
+
+    it.each([400, 500, 503])('reports the source as unavailable on HTTP %i', async (status) => {
+      const { browser, fetcher } = setup();
+      browser.visit({ status });
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'SOURCE_UNAVAILABLE',
+        statusCode: 503,
+        message: `HTTP ${status}`,
+      });
+    });
+
+    it('reports that the ad page is gone when a challenge gives way to HTTP 404', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ html: fixture('challenge.html') }, { status: 404 });
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'AD_PAGE_NOT_FOUND',
+        statusCode: 404,
+      });
+    });
+
+    it('reports the source as unavailable when the navigation ends without a response', async () => {
       const { browser, fetcher } = setup();
       browser.visit({ noResponse: true });
 
       await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'SOURCE_UNAVAILABLE',
         statusCode: 503,
         message: 'No response from upstream',
       });
     });
 
-    it('fails when the navigation times out', async () => {
+    it('reports a timeout when the navigation takes too long', async () => {
       const { browser, fetcher } = setup();
       browser.visit({ timeout: true });
 
       await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'FETCH_TIMEOUT',
         statusCode: 503,
         message: 'Fetch timeout',
       });
     });
 
-    it('fails when the browser cannot be reached', async () => {
+    it('reports the source as unavailable when the browser cannot be reached', async () => {
       const { browser, fetcher } = setup();
       browser.failNextConnect(new Error('connect ECONNREFUSED 127.0.0.1:9222'));
 
       await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'SOURCE_UNAVAILABLE',
         statusCode: 503,
         message: 'connect ECONNREFUSED 127.0.0.1:9222',
       });
@@ -94,6 +200,7 @@ describe('ad page fetcher', () => {
       browser.visit({ contentType: 'application/pdf' });
 
       await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'NOT_A_PAGE',
         statusCode: 422,
         message: 'Unexpected content type',
       });
@@ -104,6 +211,7 @@ describe('ad page fetcher', () => {
       browser.visit({ html: 'x'.repeat(2_500_001) });
 
       await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'NOT_A_PAGE',
         statusCode: 422,
         message: 'Response too large',
       });

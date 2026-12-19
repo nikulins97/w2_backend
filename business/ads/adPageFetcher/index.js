@@ -1,15 +1,15 @@
 const { browserFor } = require('./browsers');
 const { readAdPageFetcherConfig } = require('./config');
-const { isChallenge } = require('./detection');
+const { errorReference, isAccessDenied, isChallenge } = require('./detection');
+const { AdPageFetchError, blocked, httpFailure } = require('./errors');
 
-function failure(statusCode, message) {
-  const err = new Error(message);
-  err.statusCode = statusCode;
-  return err;
-}
-
-function mapHttpStatus(status) {
-  return status >= 500 ? 503 : status === 404 ? 404 : 502;
+/** Anything that went wrong on the way to the page, as one of the named failures. */
+function asFetchError(e) {
+  if (e instanceof AdPageFetchError) return e;
+  if (e.name === 'TimeoutError' || /Timeout/i.test(e.message || '')) {
+    return new AdPageFetchError('FETCH_TIMEOUT', 'Fetch timeout');
+  }
+  return new AdPageFetchError('SOURCE_UNAVAILABLE', e.message || 'Fetch failed');
 }
 
 function isHtml(contentType) {
@@ -22,7 +22,18 @@ function isHtml(contentType) {
 
 /**
  * Ad page fetcher: takes the address of an ad and answers with the HTML of
- * its ad page, or with a named failure.
+ * its ad page, or rejects with an `AdPageFetchError` whose `code` names what
+ * went wrong:
+ *
+ *   BLOCKED             the site refused: HTTP 403 or 429, an access denied
+ *                       page, or a challenge that did not give way in time
+ *   AD_PAGE_NOT_FOUND   HTTP 404 or 410
+ *   SOURCE_UNAVAILABLE  any other HTTP error, no response, or no browser
+ *   FETCH_TIMEOUT       the page did not load in time
+ *   NOT_A_PAGE          not HTML, or larger than the configured limit
+ *
+ * A page that is none of these is returned as it is; whether it carries an ad
+ * is for the caller to find out.
  *
  * It owns the browser for as long as the process runs. Where the browser comes
  * from is the one thing that varies, and sits behind `browser.connect()`.
@@ -66,25 +77,29 @@ function createAdPageFetcher({ config, logger, browser = browserFor(config) }) {
       ...extra,
     });
 
+    /** Takes note of what the page was answered with; fails unless that is an HTML page. */
+    const accept = (response) => {
+      status = response.status;
+      finalUrl = page.url() || response.url || finalUrl;
+
+      if (status < 200 || status > 299) throw httpFailure(status);
+      if (!isHtml(response.contentType)) {
+        throw new AdPageFetchError('NOT_A_PAGE', 'Unexpected content type');
+      }
+    };
+
     try {
       const session = await getSession();
-      page = await session.openPage({ correlationId: options.correlationId });
+      page = await session.openPage();
 
       const response = await page.goto(url, {
         timeoutMs: config.timeoutMs,
         waitUntil: config.waitUntil,
       });
-      if (!response) throw failure(503, 'No response from upstream');
-
-      status = response.status;
-      finalUrl = page.url() || response.url || url;
-
-      if (status < 200 || status > 299) {
-        throw failure(mapHttpStatus(status), `HTTP ${status}`);
+      if (!response) {
+        throw new AdPageFetchError('SOURCE_UNAVAILABLE', 'No response from upstream');
       }
-      if (!isHtml(response.contentType)) {
-        throw failure(422, 'Unexpected content type');
-      }
+      accept(response);
 
       let html = await page.content();
 
@@ -96,37 +111,47 @@ function createAdPageFetcher({ config, logger, browser = browserFor(config) }) {
 
         const remainingMs = config.timeoutMs - (Date.now() - startedAt);
         const waitMs = Math.min(config.challengeWaitMs, Math.max(0, remainingMs));
-        if (waitMs > 0) {
-          await page.waitForReload({ waitMs, waitUntil: config.waitUntil });
-        }
+        const reloaded =
+          waitMs > 0
+            ? await page.waitForReload({ waitMs, waitUntil: config.waitUntil })
+            : null;
+        if (reloaded) accept(reloaded);
 
         finalUrl = page.url() || finalUrl;
         html = await page.content();
+        if (isChallenge(html)) throw blocked('challenge not passed');
       }
 
+      if (isAccessDenied(html)) throw blocked('access denied page');
       if (Buffer.byteLength(html, 'utf8') > config.maxBytes) {
-        throw failure(422, 'Response too large');
+        throw new AdPageFetchError('NOT_A_PAGE', 'Response too large');
       }
 
       logger.info('Page fetched', logMeta());
 
       return { html, finalUrl };
     } catch (e) {
-      if (e.statusCode) {
+      const error = asFetchError(e);
+
+      if (error.code === 'BLOCKED') {
+        const shown = page ? await page.content().catch(() => '') : '';
         logger.warn(
-          status === 403 ? 'Upstream blocked request' : 'Page fetch failed',
-          logMeta({ error: e.message })
+          'Blocked by source site',
+          logMeta({
+            error: error.message,
+            code: error.code,
+            reason: error.reason,
+            errorReference: errorReference(shown),
+          })
         );
-        throw e;
+      } else {
+        logger.warn(
+          error.code === 'FETCH_TIMEOUT' ? 'Page fetch timeout' : 'Page fetch failed',
+          logMeta({ error: e.message, code: error.code })
+        );
       }
 
-      if (e.name === 'TimeoutError' || /Timeout/i.test(e.message || '')) {
-        logger.warn('Page fetch timeout', logMeta({ error: e.message }));
-        throw failure(503, 'Fetch timeout');
-      }
-
-      logger.warn('Page fetch failed', logMeta({ error: e.message }));
-      throw failure(503, e.message || 'Fetch failed');
+      throw error;
     } finally {
       if (page) await page.close().catch(() => {});
     }

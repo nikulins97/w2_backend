@@ -59,4 +59,21 @@ describe('parseAdFromUrl', () => {
       site: 'suchen.mobile.de',
     });
   });
+
+  it('reports an unsupported page when the page carries no car data', async () => {
+    const adPageFetcher = fetcherServing({
+      'https://mobile.de/about': {
+        html: '<html><body>About us</body></html>',
+        finalUrl: 'https://mobile.de/about',
+      },
+    });
+
+    await expect(
+      parseAdFromUrl('https://mobile.de/about', { adPageFetcher })
+    ).rejects.toMatchObject({
+      code: 'UNSUPPORTED_PAGE',
+      statusCode: 422,
+      message: 'Unsupported page: no schema.org Vehicle JSON-LD found',
+    });
+  });
 });

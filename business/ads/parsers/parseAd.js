@@ -55,6 +55,7 @@ async function parseAdFromUrl(url, options) {
       'Unsupported page: no schema.org Vehicle JSON-LD found'
     );
     err.statusCode = 422;
+    err.code = 'UNSUPPORTED_PAGE';
     throw err;
   }
 

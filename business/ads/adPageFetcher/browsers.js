@@ -8,7 +8,8 @@
  *   session.openPage() -> page
  *   session.close()
  *   page.goto(url, { timeoutMs, waitUntil }) -> { status, contentType, url } | null
- *   page.waitForReload({ waitMs, waitUntil })
+ *   page.waitForReload({ waitMs, waitUntil }) -> { status, contentType, url } | null
+ *     waits for the page to load a new document; null if it did not
  *   page.content() -> html
  *   page.url()
  *   page.close()
@@ -32,7 +33,7 @@ function buildLaunchOptions(config) {
   };
 }
 
-function buildContextOptions(config, browserVersion, { correlationId } = {}) {
+function buildContextOptions(config, browserVersion) {
   return {
     userAgent:
       config.userAgent ||
@@ -44,7 +45,6 @@ function buildContextOptions(config, browserVersion, { correlationId } = {}) {
     hasTouch: false,
     extraHTTPHeaders: {
       'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8',
-      ...(correlationId ? { 'X-Request-Id': correlationId } : {}),
     },
   };
 }
@@ -56,29 +56,51 @@ function maskWebdriver() {
   });
 }
 
+function describeResponse(response) {
+  return {
+    status: response.status(),
+    contentType: response.headers()['content-type'] || '',
+    url: response.url(),
+  };
+}
+
 function wrapPage(page, close) {
+  // The response the page's current document came with. Kept up to date from
+  // the moment the page opens, so a reload is noticed whenever it happens.
+  let lastDocument;
+  let answeredWith;
+
+  page.on('response', (response) => {
+    const request = response.request();
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      lastDocument = response;
+    }
+  });
+
   return {
     async goto(url, { timeoutMs, waitUntil }) {
       const response = await page.goto(url, { timeout: timeoutMs, waitUntil });
-      if (!response) return null;
+      answeredWith = lastDocument;
 
-      return {
-        status: response.status(),
-        contentType: response.headers()['content-type'] || '',
-        url: response.url(),
-      };
+      return response ? describeResponse(response) : null;
     },
 
     async waitForReload({ waitMs, waitUntil }) {
-      await Promise.race([
-        page.waitForNavigation({ waitUntil, timeout: waitMs }).catch(() => null),
-        page.waitForTimeout(waitMs),
-      ]);
+      if (lastDocument === answeredWith) {
+        await page
+          .waitForNavigation({ waitUntil, timeout: waitMs })
+          .catch(noop);
+      }
       await page
         .waitForLoadState('domcontentloaded', {
           timeout: Math.min(3_000, waitMs),
         })
-        .catch(() => null);
+        .catch(noop);
+
+      if (lastDocument === answeredWith) return null;
+
+      answeredWith = lastDocument;
+      return describeResponse(lastDocument);
     },
 
     content: () => page.content(),
@@ -95,9 +117,9 @@ function launchedChromium(config) {
       const browser = await chromium.launch(buildLaunchOptions(config));
 
       return {
-        async openPage(options) {
+        async openPage() {
           const context = await browser.newContext(
-            buildContextOptions(config, browser.version(), options)
+            buildContextOptions(config, browser.version())
           );
           try {
             await context.addInitScript(maskWebdriver);
@@ -121,18 +143,24 @@ function launchedChromium(config) {
 
 /**
  * A browser that is already running, reached over CDP. Pages open in its
- * existing context, which belongs to that browser and is left open.
+ * existing context, which belongs to that browser and is left open. The
+ * browser presents itself as it is; only `navigator.webdriver` is masked.
  */
 function hostBrowserOverCdp(config) {
   return {
     async connect() {
       const { chromium } = require('playwright');
       const browser = await chromium.connectOverCDP(config.cdpEndpoint);
+      // Init scripts add up on a context, so each context is masked once.
+      const masked = new WeakSet();
 
       return {
         async openPage() {
           const context = browser.contexts()[0] || (await browser.newContext());
-          await context.addInitScript(maskWebdriver);
+          if (!masked.has(context)) {
+            await context.addInitScript(maskWebdriver);
+            masked.add(context);
+          }
           const page = await context.newPage();
 
           return wrapPage(page, () => page.close());

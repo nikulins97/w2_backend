@@ -22,6 +22,12 @@ function scriptedBrowser() {
     let requestedUrl;
     stats.openPages += 1;
 
+    const answer = () => ({
+      status: shown.status,
+      contentType: shown.contentType,
+      url: shown.url || requestedUrl,
+    });
+
     return {
       async goto(url) {
         requestedUrl = url;
@@ -31,17 +37,13 @@ function scriptedBrowser() {
           throw error;
         }
         if (shown.noResponse) return null;
-        return {
-          status: shown.status,
-          contentType: shown.contentType,
-          url: shown.url || url,
-        };
+        return answer();
       },
       async waitForReload() {
         const next = documents[documents.indexOf(shown) + 1];
         if (!next) return null;
         shown = next;
-        return { status: shown.status };
+        return answer();
       },
       async content() {
         return shown.html;

@@ -45,8 +45,7 @@ describe('browser context options for launched Chromium', () => {
   it('presents a German desktop Chrome of the running version', () => {
     const options = buildContextOptions(
       readAdPageFetcherConfig({}),
-      '140.0.7339.16',
-      { correlationId: 'req-1' }
+      '140.0.7339.16'
     );
 
     expect(options).toEqual({
@@ -59,7 +58,6 @@ describe('browser context options for launched Chromium', () => {
       hasTouch: false,
       extraHTTPHeaders: {
         'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8',
-        'X-Request-Id': 'req-1',
       },
     });
   });
