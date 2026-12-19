@@ -1,3 +1,18 @@
+/**
+ * `code` names the failure for clients that must tell failures apart. Only
+ * errors raised on purpose carry a `statusCode`; a `code` on any other error
+ * (Prisma, Node) is not ours to pass on.
+ */
+function sendError(res, e) {
+  const named = e.statusCode && typeof e.code === 'string';
+
+  return res.status(e.statusCode || 500).json({
+    status: false,
+    error: e.message || 'Internal error',
+    ...(named ? { code: e.code } : {}),
+  });
+}
+
 class AdController {
   constructor(adService) {
     this.service = adService;
@@ -13,11 +28,7 @@ class AdController {
       });
       return res.status(200).json({ status: true, data: ad });
     } catch (e) {
-      const code = e.statusCode || 500;
-      return res.status(code).json({
-        status: false,
-        error: e.message || 'Internal error',
-      });
+      return sendError(res, e);
     }
   }
 
@@ -38,11 +49,7 @@ class AdController {
       });
       return res.status(200).json({ status: true, data: ad });
     } catch (e) {
-      const code = e.statusCode || 500;
-      return res.status(code).json({
-        status: false,
-        error: e.message || 'Internal error',
-      });
+      return sendError(res, e);
     }
   }
 }

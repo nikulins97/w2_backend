@@ -8,6 +8,8 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "test": "jest",
+    "cdp:browser": "node scripts/launchCdpBrowser.js",
+    "verify:ad": "node scripts/verifyAdFetch.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"
   },
@@ -18,6 +20,7 @@
     "cheerio": "^1.0.0",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
+    "playwright": "^1.64.0",
     "prisma": "^5.22.0",
     "winston": "^3.19.0"
   },

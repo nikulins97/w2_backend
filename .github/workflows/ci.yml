@@ -28,6 +28,30 @@ jobs:
       - name: Run tests
         run: npm test
 
+  business-test:
+    name: Run business tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: business/package-lock.json
+
+      # The tests run against a scripted browser, so no Playwright browsers are installed.
+      - name: Install dependencies
+        working-directory: business
+        run: npm ci
+
+      - name: Run tests
+        working-directory: business
+        run: npm test
+
   tgbot-test:
     name: Run tgbot checks
     runs-on: ubuntu-latest

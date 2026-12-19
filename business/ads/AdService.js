@@ -20,8 +20,9 @@ function serializeAd(row) {
 }
 
 class AdService {
-  constructor(adRepository) {
+  constructor(adRepository, adPageFetcher) {
     this.repo = adRepository;
+    this.adPageFetcher = adPageFetcher;
   }
 
   /**
@@ -43,6 +44,7 @@ class AdService {
     let parsed;
     try {
       parsed = await parseAdFromUrl(normalized, {
+        adPageFetcher: this.adPageFetcher,
         correlationId: input.correlationId,
       });
     } catch (e) {

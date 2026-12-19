@@ -10,4 +10,8 @@ prisma/*.db-journal
 prisma/*.db-wal
 prisma/*.db-shm
 coverage
+debug
+test-results
+playwright-report
+blob-report
 .git

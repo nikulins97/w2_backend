@@ -26,6 +26,12 @@ npm-debug.log*
 coverage/
 .nyc_output/
 
+# Playwright/debug artifacts
+debug/
+test-results/
+playwright-report/
+blob-report/
+
 # Build output
 dist/
 build/
