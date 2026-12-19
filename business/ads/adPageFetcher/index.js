@@ -12,6 +12,10 @@ function asFetchError(e) {
   return new AdPageFetchError('SOURCE_UNAVAILABLE', e.message || 'Fetch failed');
 }
 
+function closedFailure() {
+  return new AdPageFetchError('SOURCE_UNAVAILABLE', 'Ad page fetcher is closed');
+}
+
 function isHtml(contentType) {
   return (
     !contentType ||
@@ -35,8 +39,10 @@ function isHtml(contentType) {
  * A page that is none of these is returned as it is; whether it carries an ad
  * is for the caller to find out.
  *
- * It owns the browser for as long as the process runs. Where the browser comes
- * from is the one thing that varies, and sits behind `browser.connect()`.
+ * It owns the browser for as long as the process runs: opens it on the first
+ * fetch, opens it again after losing it, and fetches one page at a time, the
+ * rest waiting for their turn. Where the browser comes from is the one thing
+ * that varies, and sits behind `browser.connect()`.
  *
  * @param {object} deps
  * @param {object} deps.config see ./config.js
@@ -50,19 +56,54 @@ function isHtml(contentType) {
  */
 function createAdPageFetcher({ config, logger, browser = browserFor(config) }) {
   let sessionPromise;
+  let closed = false;
+  // Settles when the last fetch asked for so far is over, however it ended.
+  let lastFetchOver = Promise.resolve();
 
+  /** The browser, opened on first use and again after it was lost. */
   function getSession() {
     if (!sessionPromise) {
-      const pending = Promise.resolve().then(() => browser.connect());
-      pending.catch(() => {
+      const forget = () => {
         if (sessionPromise === pending) sessionPromise = undefined;
-      });
+      };
+      const pending = Promise.resolve()
+        .then(() => browser.connect())
+        .then((session) => {
+          session.onDisconnected(forget);
+          return session;
+        });
+      pending.catch(forget);
       sessionPromise = pending;
     }
     return sessionPromise;
   }
 
-  async function fetch(url, options = {}) {
+  /**
+   * A browser that cannot open a page is of no use, even if word of its end
+   * has not come yet: it is let go of, and the next fetch opens another.
+   */
+  async function openPage() {
+    const pending = getSession();
+    const session = await pending;
+
+    try {
+      return await session.openPage();
+    } catch (e) {
+      if (sessionPromise === pending) sessionPromise = undefined;
+      session.close().catch(() => {});
+      throw e;
+    }
+  }
+
+  /** One fetch at a time: each waits for the ones asked for before it. */
+  function fetch(url, options = {}) {
+    const askedAt = Date.now();
+    const result = lastFetchOver.then(() => fetchNow(url, options, askedAt));
+    lastFetchOver = result.catch(() => {});
+    return result;
+  }
+
+  async function fetchNow(url, options, askedAt) {
     const startedAt = Date.now();
     let page;
     let status;
@@ -73,6 +114,7 @@ function createAdPageFetcher({ config, logger, browser = browserFor(config) }) {
       url,
       finalUrl,
       status,
+      queuedMs: startedAt - askedAt,
       durationMs: Date.now() - startedAt,
       ...extra,
     });
@@ -89,8 +131,9 @@ function createAdPageFetcher({ config, logger, browser = browserFor(config) }) {
     };
 
     try {
-      const session = await getSession();
-      page = await session.openPage();
+      if (closed) throw closedFailure();
+
+      page = await openPage();
 
       const response = await page.goto(url, {
         timeoutMs: config.timeoutMs,
@@ -131,7 +174,8 @@ function createAdPageFetcher({ config, logger, browser = browserFor(config) }) {
 
       return { html, finalUrl };
     } catch (e) {
-      const error = asFetchError(e);
+      // Closing takes the browser away from under the fetch in flight.
+      const error = closed ? closedFailure() : asFetchError(e);
 
       if (error.code === 'BLOCKED') {
         const shown = page ? await page.content().catch(() => '') : '';
@@ -157,13 +201,19 @@ function createAdPageFetcher({ config, logger, browser = browserFor(config) }) {
     }
   }
 
+  /**
+   * Closes for good: the fetch in flight is interrupted, the ones waiting for
+   * their turn and any later ones are turned away, all as SOURCE_UNAVAILABLE.
+   */
   async function close() {
-    if (!sessionPromise) return;
+    closed = true;
 
     const pending = sessionPromise;
     sessionPromise = undefined;
-    const session = await pending;
-    await session.close();
+    const session = pending ? await pending.catch(() => null) : null;
+    if (session) await session.close();
+
+    await lastFetchOver;
   }
 
   return { fetch, close };

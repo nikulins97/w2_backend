@@ -29,6 +29,11 @@ function setup() {
   return { browser, fetcher, logged };
 }
 
+/** Lets the fetches that were started get as far as they can on their own. */
+function underway() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 describe('ad page fetcher', () => {
   it('returns the HTML of an ad page and the address it ended up at', async () => {
     const { browser, fetcher } = setup();
@@ -254,7 +259,101 @@ describe('ad page fetcher', () => {
       expect(result.html).toBe('<html><body>BMW 320d</body></html>');
     });
 
-    it('closes the browser when closed', async () => {
+    it('reaches for the browser again after losing it', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({});
+      browser.visit({ html: '<html><body>BMW 320d</body></html>' });
+      await fetcher.fetch(AD_URL);
+
+      browser.disconnect();
+      const result = await fetcher.fetch(AD_URL);
+
+      expect(result.html).toBe('<html><body>BMW 320d</body></html>');
+      expect(browser.stats.connections).toBe(2);
+    });
+
+    it('reaches for the browser again after failing to open a page in it', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({});
+      browser.visit({ html: '<html><body>BMW 320d</body></html>' });
+      await fetcher.fetch(AD_URL);
+
+      browser.crash();
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject({
+        code: 'SOURCE_UNAVAILABLE',
+        statusCode: 503,
+      });
+      await expect(fetcher.fetch(AD_URL)).resolves.toMatchObject({
+        html: '<html><body>BMW 320d</body></html>',
+      });
+      expect(browser.stats.connections).toBe(2);
+    });
+
+    it('reports the source as unavailable when the browser is lost during a fetch', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ hang: true });
+      browser.visit({ html: '<html><body>BMW 320d</body></html>' });
+
+      const inFlight = fetcher.fetch(AD_URL);
+      await underway();
+      browser.disconnect();
+
+      await expect(inFlight).rejects.toMatchObject({
+        code: 'SOURCE_UNAVAILABLE',
+        statusCode: 503,
+      });
+      await expect(fetcher.fetch(AD_URL)).resolves.toMatchObject({
+        html: '<html><body>BMW 320d</body></html>',
+      });
+    });
+  });
+
+  describe('one fetch at a time', () => {
+    it('fetches ad pages one after another, in the order they were asked for', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ html: 'first' });
+      browser.visit({ html: 'second' });
+      browser.visit({ html: 'third' });
+
+      const results = await Promise.all([
+        fetcher.fetch('https://mobile.de/ad/1'),
+        fetcher.fetch('https://mobile.de/ad/2'),
+        fetcher.fetch('https://mobile.de/ad/3'),
+      ]);
+
+      expect(results.map((result) => result.html)).toEqual([
+        'first',
+        'second',
+        'third',
+      ]);
+      expect(browser.stats.maxOpenPages).toBe(1);
+    });
+
+    it('goes on to the next fetch after one fails', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ status: 403 });
+      browser.visit({ html: 'second' });
+
+      const [first, second] = await Promise.allSettled([
+        fetcher.fetch('https://mobile.de/ad/1'),
+        fetcher.fetch('https://mobile.de/ad/2'),
+      ]);
+
+      expect(first.reason).toMatchObject({ code: 'BLOCKED' });
+      expect(second.value).toMatchObject({ html: 'second' });
+      expect(browser.stats.maxOpenPages).toBe(1);
+    });
+  });
+
+  describe('when closed', () => {
+    const closedFailure = {
+      code: 'SOURCE_UNAVAILABLE',
+      statusCode: 503,
+      message: 'Ad page fetcher is closed',
+    };
+
+    it('closes the browser', async () => {
       const { browser, fetcher } = setup();
       browser.visit({});
       await fetcher.fetch(AD_URL);
@@ -270,6 +369,54 @@ describe('ad page fetcher', () => {
       await fetcher.close();
 
       expect(browser.stats.connections).toBe(0);
+    });
+
+    it('interrupts the fetch in flight and leaves no page open', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ hang: true });
+
+      const inFlight = fetcher.fetch(AD_URL);
+      await underway();
+      await fetcher.close();
+
+      await expect(inFlight).rejects.toMatchObject(closedFailure);
+      expect(browser.stats.openPages).toBe(0);
+      expect(browser.stats.closed).toBe(true);
+    });
+
+    it('turns away the fetches that were waiting for their turn', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({ hang: true });
+      browser.visit({});
+
+      const inFlight = fetcher.fetch('https://mobile.de/ad/1');
+      const waiting = fetcher.fetch('https://mobile.de/ad/2');
+      inFlight.catch(() => {});
+      await underway();
+      await fetcher.close();
+
+      await expect(waiting).rejects.toMatchObject(closedFailure);
+      expect(browser.stats.connections).toBe(1);
+    });
+
+    it('turns away any later fetch without opening a browser', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({});
+
+      await fetcher.close();
+
+      await expect(fetcher.fetch(AD_URL)).rejects.toMatchObject(closedFailure);
+      expect(browser.stats.connections).toBe(0);
+    });
+
+    it('can be closed twice', async () => {
+      const { browser, fetcher } = setup();
+      browser.visit({});
+      await fetcher.fetch(AD_URL);
+
+      await fetcher.close();
+
+      await expect(fetcher.close()).resolves.toBeUndefined();
     });
   });
 

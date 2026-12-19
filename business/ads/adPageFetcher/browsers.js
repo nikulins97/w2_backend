@@ -6,7 +6,8 @@
  *
  *   browser.connect()  -> session
  *   session.openPage() -> page
- *   session.close()
+ *   session.onDisconnected(listener)  the browser crashed or the connection dropped
+ *   session.close()                   whatever its pages are doing then rejects
  *   page.goto(url, { timeoutMs, waitUntil }) -> { status, contentType, url } | null
  *   page.waitForReload({ waitMs, waitUntil }) -> { status, contentType, url } | null
  *     waits for the page to load a new document; null if it did not
@@ -135,6 +136,9 @@ function launchedChromium(config) {
           }
         },
 
+        onDisconnected: (listener) => browser.on('disconnected', listener),
+
+        // Takes the pages and their contexts with it.
         close: () => browser.close(),
       };
     },
@@ -153,6 +157,7 @@ function hostBrowserOverCdp(config) {
       const browser = await chromium.connectOverCDP(config.cdpEndpoint);
       // Init scripts add up on a context, so each context is masked once.
       const masked = new WeakSet();
+      const openPages = new Set();
 
       return {
         async openPage() {
@@ -162,12 +167,22 @@ function hostBrowserOverCdp(config) {
             masked.add(context);
           }
           const page = await context.newPage();
+          openPages.add(page);
 
-          return wrapPage(page, () => page.close());
+          return wrapPage(page, async () => {
+            openPages.delete(page);
+            await page.close();
+          });
         },
 
-        // For a browser reached over CDP this only drops the connection.
-        close: () => browser.close(),
+        onDisconnected: (listener) => browser.on('disconnected', listener),
+
+        // For a browser reached over CDP, closing only drops the connection:
+        // the browser stays up, so the pages opened here are closed first.
+        async close() {
+          await Promise.all([...openPages].map((page) => page.close().catch(noop)));
+          await browser.close();
+        },
       };
     },
   };
