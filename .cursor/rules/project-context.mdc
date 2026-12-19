@@ -1,0 +1,37 @@
+---
+description: Monorepo architecture, service boundaries, test commands, and agent skill conventions for w2_api
+alwaysApply: true
+---
+
+# w2_api Project Context
+
+`w2_api` is a three-service monorepo for an automotive listing parser and order cost calculator (Telegram bot UI + backend microservices), orchestrated via `docker-compose.yml`.
+
+## Services & Stacks
+
+1. **Root `api`** (`index.js`, `auth/`, `users/`, `middleware/`, `utils/`, `prisma/`)
+   - Stack: Node.js, Express 5, CommonJS JS, Prisma, Ajv, JWT + bcryptjs, Winston.
+   - Tests: `npm test` (Jest, `__tests__/**/*.test.js`).
+2. **`business`** (`business/index.js`, `business/ads/`, `business/ads/parsers/`, `business/scripts/`, `business/prisma/`)
+   - Stack: Node.js, Express 5, CommonJS JS, Prisma, Ajv, Cheerio, Playwright (with optional CDP endpoint and Akamai challenge handling), Winston.
+   - Tests: `npm --prefix business test` (Jest, `business/ads/parsers/*.test.js`).
+3. **`tgbot`** (`tgbot/src/`, `tgbot/tsconfig.json`)
+   - Stack: TypeScript (`strict: true`, ESM `NodeNext`), `grammy`, Winston.
+   - Checks: `npm --prefix tgbot run typecheck && npm --prefix tgbot test` (`tsc --noEmit` + `node:test`).
+
+## Service Boundaries
+
+- `tgbot` communicates with `api` (`API_BASE_URL`, port 3000) and `business` (`BUSINESS_BASE_URL`, port 4000) strictly over HTTP via `tgbot/src/clients/apiClient.ts` and `tgbot/src/clients/businessClient.ts`.
+- Internal routes in `business` authenticate with `INTERNAL_SERVICE_TOKEN` (`business/middleware/internalAuth.js`).
+- `api` and `business` each own their own Prisma schema and database (`prisma/schema.prisma` vs `business/prisma/schema.prisma`).
+- Playwright in `business` supports host CDP attachment via `PLAYWRIGHT_CDP_ENDPOINT` (`business/scripts/launchCdpBrowser.js`) and saves failed HTML captures to `DEBUG_UNSUPPORTED_HTML_DIR`.
+
+## Agent Skills Configuration
+
+### Issue tracker
+
+Local markdown files under `docs/prds/`, `docs/plans/`, and `.scratch/<feature-slug>/` (GitHub Issues via `gh` optional). See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` at repo root and ADRs in `docs/adr/`, created lazily when terms or architectural trade-offs crystallise). See `docs/agents/domain.md`.
