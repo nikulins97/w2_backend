@@ -2,6 +2,11 @@ require('dotenv').config();
 
 const { chromium } = require('playwright');
 
+const {
+  AUTOMATION_ARGS,
+  readBrowserSettings,
+} = require('../ads/adPageFetcher/config');
+
 function parseHeadless(value) {
   if (value == null || value === '') return false;
   return !['0', 'false', 'no'].includes(String(value).toLowerCase());
@@ -14,16 +19,21 @@ async function main() {
     process.env.PLAYWRIGHT_CDP_USER_DATA_DIR ||
     '/tmp/mobilede-playwright-profile';
 
+  // Same channel, locale, timezone and viewport as a Chromium launched by the service.
+  const { channel, locale, timezoneId, viewport } = readBrowserSettings(
+    process.env
+  );
+
   const context = await chromium.launchPersistentContext(userDataDir, {
-    channel: process.env.PLAYWRIGHT_CHANNEL || 'chromium',
+    channel,
     headless: parseHeadless(process.env.PLAYWRIGHT_CDP_HEADLESS),
-    locale: process.env.PLAYWRIGHT_LOCALE || 'de-DE',
-    timezoneId: process.env.PLAYWRIGHT_TIMEZONE || 'Europe/Berlin',
-    viewport: { width: 1365, height: 768 },
+    locale,
+    timezoneId,
+    viewport,
     args: [
       `--remote-debugging-address=${host}`,
       `--remote-debugging-port=${port}`,
-      '--disable-blink-features=AutomationControlled',
+      ...AUTOMATION_ARGS,
     ],
   });
 

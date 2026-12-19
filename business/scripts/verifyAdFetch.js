@@ -1,6 +1,10 @@
 require('dotenv').config();
 
-const { closeBrowser } = require('../ads/parsers/browser');
+const logger = require('../utils/logger');
+const {
+  createAdPageFetcher,
+  readAdPageFetcherConfig,
+} = require('../ads/adPageFetcher');
 const { parseAdFromUrl } = require('../ads/parsers/parseAd');
 
 async function main() {
@@ -9,27 +13,33 @@ async function main() {
     throw new Error('Usage: npm run verify:ad -- <mobile.de-url>');
   }
 
-  const parsed = await parseAdFromUrl(url, {
-    correlationId: `manual-${Date.now()}`,
+  const adPageFetcher = createAdPageFetcher({
+    config: readAdPageFetcherConfig(process.env),
+    logger,
   });
 
-  console.log(
-    JSON.stringify(
-      {
-        finalUrl: parsed.finalUrl,
-        data: parsed.data,
-      },
-      null,
-      2
-    )
-  );
+  try {
+    const parsed = await parseAdFromUrl(url, {
+      adPageFetcher,
+      correlationId: `manual-${Date.now()}`,
+    });
+
+    console.log(
+      JSON.stringify(
+        {
+          finalUrl: parsed.finalUrl,
+          data: parsed.data,
+        },
+        null,
+        2
+      )
+    );
+  } finally {
+    await adPageFetcher.close();
+  }
 }
 
-main()
-  .catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await closeBrowser();
-  });
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

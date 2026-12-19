@@ -3,7 +3,11 @@ const express = require('express');
 const prisma = require('./db');
 const logger = require('./utils/logger');
 const requestLogger = require('./middleware/requestLogger');
-const { closeBrowser } = require('./ads/parsers/browser');
+const {
+  createAdPageFetcher,
+  readAdPageFetcherConfig,
+} = require('./ads/adPageFetcher');
+const createAdRoutes = require('./ads/routes');
 
 const app = express();
 
@@ -12,14 +16,11 @@ app.use(requestLogger);
 
 const PORT = process.env.PORT || 4000;
 
-const adRoutes = require('./ads/routes');
-
 app.get('/status', (req, res) => {
   res.json({ status: 'Running', service: 'business' });
 });
 
-app.use('/ads', adRoutes);
-
+let adPageFetcher;
 let shuttingDown = false;
 
 async function shutdown(signal) {
@@ -27,7 +28,7 @@ async function shutdown(signal) {
   shuttingDown = true;
 
   try {
-    await closeBrowser();
+    if (adPageFetcher) await adPageFetcher.close();
     await prisma.$disconnect();
     logger.info('Business service shutdown complete', { signal });
   } catch (error) {
@@ -37,6 +38,13 @@ async function shutdown(signal) {
 
 const startServer = async () => {
   try {
+    // Invalid fetcher settings stop the service here, not on the first fetch.
+    adPageFetcher = createAdPageFetcher({
+      config: readAdPageFetcherConfig(process.env),
+      logger,
+    });
+    app.use('/ads', createAdRoutes({ adPageFetcher }));
+
     await prisma.$connect();
     logger.info('Database connected');
 

@@ -1,8 +1,3 @@
-jest.mock('./fetchPage', () => ({
-  fetchPage: jest.fn(),
-}));
-
-const { fetchPage } = require('./fetchPage');
 const { parseAdFromUrl } = require('./parseAd');
 
 function vehicleHtml() {
@@ -28,24 +23,29 @@ function vehicleHtml() {
   `;
 }
 
-describe('parseAdFromUrl', () => {
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
+/** An ad page fetcher that serves one prepared page per address. */
+function fetcherServing(pages) {
+  return {
+    async fetch(url) {
+      return pages[url];
+    },
+  };
+}
 
-  it('fetches the page and parses Vehicle JSON-LD', async () => {
-    fetchPage.mockResolvedValue({
-      html: vehicleHtml(),
-      finalUrl: 'https://suchen.mobile.de/fahrzeuge/details.html?id=1',
+describe('parseAdFromUrl', () => {
+  it('fetches the ad page and reads the car from its Vehicle JSON-LD', async () => {
+    const adPageFetcher = fetcherServing({
+      'https://mobile.de/ad/1': {
+        html: vehicleHtml(),
+        finalUrl: 'https://suchen.mobile.de/fahrzeuge/details.html?id=1',
+      },
     });
 
     const parsed = await parseAdFromUrl('https://mobile.de/ad/1', {
+      adPageFetcher,
       correlationId: 'req-1',
     });
 
-    expect(fetchPage).toHaveBeenCalledWith('https://mobile.de/ad/1', {
-      correlationId: 'req-1',
-    });
     expect(parsed.finalUrl).toBe(
       'https://suchen.mobile.de/fahrzeuge/details.html?id=1'
     );

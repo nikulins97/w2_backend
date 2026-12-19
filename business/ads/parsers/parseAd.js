@@ -3,7 +3,6 @@ const fs = require('fs/promises');
 const path = require('path');
 
 const logger = require('../../utils/logger');
-const { fetchPage } = require('./fetchPage');
 const { parseJsonLdVehicle } = require('./jsonLdVehicle');
 
 async function saveUnsupportedHtml(html, finalUrl, options = {}) {
@@ -37,10 +36,12 @@ async function saveUnsupportedHtml(html, finalUrl, options = {}) {
 /**
  * Fetch URL and parse vehicle ad (schema.org Vehicle JSON-LD).
  * @param {string} url normalized http(s) URL
- * @param {{ correlationId?: string }} [options]
+ * @param {object} options
+ * @param {{ fetch: Function }} options.adPageFetcher see ../adPageFetcher
+ * @param {string} [options.correlationId]
  */
-async function parseAdFromUrl(url, options = {}) {
-  const { html, finalUrl } = await fetchPage(url, {
+async function parseAdFromUrl(url, options) {
+  const { html, finalUrl } = await options.adPageFetcher.fetch(url, {
     correlationId: options.correlationId,
   });
 
