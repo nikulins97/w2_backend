@@ -21,8 +21,17 @@ services:
       - ./business/.env
     environment:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      PLAYWRIGHT_HEADLESS: "0"
+      PLAYWRIGHT_CHANNEL: chromium
+      PLAYWRIGHT_NO_SANDBOX: "1"
+      XVFB_SCREEN: 1365x768x24
+      DEBUG_UNSUPPORTED_HTML_DIR: /data/debug/unsupported-pages
+      PLAYWRIGHT_CDP_ENDPOINT: ${PLAYWRIGHT_CDP_ENDPOINT:-}
     volumes:
       - ./data/business:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    shm_size: "1gb"
     restart: unless-stopped
 
   tgbot:

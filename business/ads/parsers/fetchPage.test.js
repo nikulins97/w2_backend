@@ -12,6 +12,7 @@ const { newPageContext } = require('./browser');
 const { fetchPage, isAkamaiChallenge } = require('./fetchPage');
 
 function makePageContext({
+  closeContext = true,
   response,
   html = '<html></html>',
   pageUrl = 'https://suchen.mobile.de/fahrzeuge/details.html?id=1',
@@ -29,7 +30,7 @@ function makePageContext({
     close: jest.fn().mockResolvedValue(undefined),
   };
 
-  newPageContext.mockResolvedValue({ context, page });
+  newPageContext.mockResolvedValue({ closeContext, context, page });
 
   return { context, page };
 }
@@ -139,6 +140,20 @@ describe('fetchPage', () => {
     expect(page.waitForNavigation).toHaveBeenCalled();
     expect(page.waitForTimeout).toHaveBeenCalled();
     expect(result.html).toBe('<html><body>vehicle page</body></html>');
+  });
+
+  it('keeps externally managed browser contexts open', async () => {
+    const response = makeResponse();
+    const { context, page } = makePageContext({
+      closeContext: false,
+      response,
+      html: '<html><body>ok</body></html>',
+    });
+
+    await fetchPage('https://mobile.de/ad/external-context');
+
+    expect(page.close).toHaveBeenCalled();
+    expect(context.close).not.toHaveBeenCalled();
   });
 });
 

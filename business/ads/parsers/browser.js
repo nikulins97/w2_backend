@@ -24,8 +24,25 @@ function buildProxyConfig() {
   };
 }
 
+function buildLaunchArgs() {
+  const args = [...DEFAULT_ARGS];
+  if (process.env.PLAYWRIGHT_NO_SANDBOX === '1') {
+    args.push('--no-sandbox', '--disable-setuid-sandbox');
+  }
+  return args;
+}
+
 async function getBrowser() {
   if (!browserPromise) {
+    const cdpEndpoint = process.env.PLAYWRIGHT_CDP_ENDPOINT;
+    if (cdpEndpoint) {
+      browserPromise = chromium.connectOverCDP(cdpEndpoint).catch((error) => {
+        browserPromise = undefined;
+        throw error;
+      });
+      return browserPromise;
+    }
+
     const browserName = process.env.PLAYWRIGHT_BROWSER || 'chromium';
     if (browserName !== 'chromium') {
       throw new Error(`Unsupported Playwright browser: ${browserName}`);
@@ -38,7 +55,7 @@ async function getBrowser() {
       .launch({
         channel: process.env.PLAYWRIGHT_CHANNEL || 'chromium',
         headless: parseHeadless(process.env.PLAYWRIGHT_HEADLESS),
-        args: DEFAULT_ARGS,
+        args: buildLaunchArgs(),
         ...(slowMo > 0 ? { slowMo } : {}),
         ...(proxy ? { proxy } : {}),
       })
@@ -57,6 +74,18 @@ async function newPageContext(options = {}) {
   const userAgent =
     process.env.PLAYWRIGHT_USER_AGENT ||
     `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromiumVersion} Safari/537.36`;
+
+  if (process.env.PLAYWRIGHT_CDP_ENDPOINT) {
+    const context = browser.contexts()[0] || await browser.newContext();
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', {
+        get: () => undefined,
+      });
+    });
+    const page = await context.newPage();
+
+    return { closeContext: false, context, page };
+  }
 
   const context = await browser.newContext({
     userAgent,

@@ -59,12 +59,13 @@ async function fetchPage(url, options = {}) {
   const waitUntil = process.env.PLAYWRIGHT_NAVIGATION_WAIT_UNTIL || 'domcontentloaded';
   const startedAt = Date.now();
   let context;
+  let closeContext = true;
   let page;
   let status;
   let finalUrl = url;
 
   try {
-    ({ context, page } = await newPageContext({
+    ({ closeContext = true, context, page } = await newPageContext({
       correlationId: options.correlationId,
     }));
 
@@ -160,7 +161,7 @@ async function fetchPage(url, options = {}) {
     throw err;
   } finally {
     if (page) await page.close().catch(() => {});
-    if (context) await context.close().catch(() => {});
+    if (context && closeContext) await context.close().catch(() => {});
   }
 }
 

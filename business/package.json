@@ -8,6 +8,7 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "test": "jest",
+    "cdp:browser": "node scripts/launchCdpBrowser.js",
     "verify:ad": "node scripts/verifyAdFetch.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"

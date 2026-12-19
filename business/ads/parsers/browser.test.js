@@ -18,13 +18,35 @@ describe('browser manager', () => {
     const newContext = jest.fn().mockResolvedValue({ addInitScript, newPage });
     const version = jest.fn().mockReturnValue('140.0.7339.16');
     const launch = jest.fn().mockResolvedValue({ close, newContext, version });
+    const cdpNewPage = jest.fn().mockResolvedValue({});
+    const cdpAddInitScript = jest.fn().mockResolvedValue(undefined);
+    const cdpContext = {
+      addInitScript: cdpAddInitScript,
+      newPage: cdpNewPage,
+    };
+    const connectOverCDP = jest.fn().mockResolvedValue({
+      close,
+      contexts: jest.fn().mockReturnValue([cdpContext]),
+      newContext,
+      version,
+    });
 
     jest.doMock('playwright', () => ({
-      chromium: { launch },
+      chromium: { connectOverCDP, launch },
     }));
 
     const browserModule = require('./browser');
-    return { addInitScript, browserModule, close, launch, newContext, newPage };
+    return {
+      addInitScript,
+      browserModule,
+      cdpAddInitScript,
+      cdpNewPage,
+      close,
+      connectOverCDP,
+      launch,
+      newContext,
+      newPage,
+    };
   }
 
   it('launches Chromium lazily and reuses it', async () => {
@@ -80,6 +102,42 @@ describe('browser manager', () => {
         password: 'pass',
       },
     }));
+  });
+
+  it('adds no-sandbox flags when configured for Docker', async () => {
+    process.env.PLAYWRIGHT_NO_SANDBOX = '1';
+    const { browserModule, launch } = loadBrowserModule();
+
+    await browserModule.getBrowser();
+
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({
+      args: [
+        '--disable-blink-features=AutomationControlled',
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+      ],
+    }));
+  });
+
+  it('connects to a host browser over CDP when configured', async () => {
+    process.env.PLAYWRIGHT_CDP_ENDPOINT = 'http://host.docker.internal:9222';
+    const {
+      browserModule,
+      cdpAddInitScript,
+      cdpNewPage,
+      connectOverCDP,
+      launch,
+    } = loadBrowserModule();
+
+    const result = await browserModule.newPageContext();
+
+    expect(connectOverCDP).toHaveBeenCalledWith(
+      'http://host.docker.internal:9222'
+    );
+    expect(launch).not.toHaveBeenCalled();
+    expect(cdpAddInitScript).toHaveBeenCalled();
+    expect(cdpNewPage).toHaveBeenCalled();
+    expect(result.closeContext).toBe(false);
   });
 
   it('fails fast for unsupported browser names', async () => {
