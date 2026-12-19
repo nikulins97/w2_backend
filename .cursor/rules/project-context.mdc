@@ -35,3 +35,7 @@ Local markdown files under `docs/prds/`, `docs/plans/`, and `.scratch/<feature-s
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` at repo root and ADRs in `docs/adr/`, created lazily when terms or architectural trade-offs crystallise). See `docs/agents/domain.md`.
+
+### Skills workflow
+
+Human cheat sheet for the Pocock skill loop (`/grill-me` → `/to-spec` → `/to-tickets` → `/implement` → `/code-review`): `docs/agents/skills-workflow.md`.
